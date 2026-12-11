@@ -104,6 +104,24 @@ async function activeBooks(c) {
     return books;
 }
 
+/**
+ * The roleplay model's window, which the budgeted book is sized against:
+ * its context and the reply it reserves, as the API settings in use say.
+ */
+function roleplayWindow(c, s = {}) {
+    const chat = c.mainApi === 'openai';
+    const context = chat ? Number(c.chatCompletionSettings?.openai_max_context) : Number(c.maxContext);
+    const response = chat ? Number(c.chatCompletionSettings?.openai_max_tokens) : Number(c.textCompletionSettings?.amount_gen ?? 0);
+    const out = {};
+    if (context > 0) out.context = context;
+    if (response > 0 && response < context) out.response = response;
+    const depth = scanDepth();
+    if (depth) out.scanDepth = depth;
+    const share = Number(s.budgetShare);
+    if (share > 0 && share <= 50) out.maxShare = share / 100;
+    return out;
+}
+
 /** Everything a run needs from SillyTavern, for the chat open now. */
 function stFor(c, s, profile) {
     return {
@@ -133,6 +151,8 @@ function stFor(c, s, profile) {
             contextTokens: Number(s.contextTokens),
             maxOutputTokens: Number(s.maxOutputTokens),
             depth: s.depth !== false,
+            budget: s.budget !== false,
+            roleplay: roleplayWindow(c, s),
             outputShare: Number(s.outputShare) || undefined,
             cadence: Number(s.cadence),
             detectContextTokens: Number(s.detectContextTokens),
@@ -482,6 +502,12 @@ const html = `
         <div id="canonkeeper_audit" class="menu_button">Audit</div>
         <div id="canonkeeper_audit_recheck" class="menu_button" title="Ask the model about every claim again, even those whose claim and cited messages haven't changed">Re-check everything</div>
       </div>
+      <label class="checkbox_label" for="canonkeeper_budget">
+        <input id="canonkeeper_budget" type="checkbox">
+        <span>Keep the book within a per-turn budget that grows with the story (recommended)</span>
+      </label>
+      <label for="canonkeeper_budget_share">Book budget ceiling (% of the roleplay context)
+          <input id="canonkeeper_budget_share" class="text_pole" type="number" min="2" max="50" step="1"></label>
       <label class="checkbox_label" for="canonkeeper_depth">
         <input id="canonkeeper_depth" type="checkbox">
         <span>Build in steps: every entity, plus full profiles and scenes with quotes (several model calls instead of one)</span>
@@ -778,6 +804,15 @@ function mountSettings() {
     $('#canonkeeper_run').on('click', () => canon().catch(() => {}));
     $('#canonkeeper_audit').on('click', () => canonAudit().catch(() => {}));
     $('#canonkeeper_audit_recheck').on('click', () => canonAudit(true).catch(() => {}));
+    $('#canonkeeper_budget_share').val(s.budgetShare ?? DEFAULT_SETTINGS.budgetShare).on('change', function () {
+        s.budgetShare = Math.min(50, Math.max(2, Math.round(Number(this.value) || DEFAULT_SETTINGS.budgetShare)));
+        this.value = s.budgetShare;
+        c.saveSettingsDebounced();
+    });
+    $('#canonkeeper_budget').prop('checked', s.budget !== false).on('change', function () {
+        s.budget = !!this.checked;
+        c.saveSettingsDebounced();
+    });
     $('#canonkeeper_depth').prop('checked', s.depth !== false).on('change', function () {
         s.depth = !!this.checked;
         c.saveSettingsDebounced();
@@ -872,5 +907,13 @@ jQuery(async () => {
     for (const event of ['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED']) {
         c.eventSource.on(c.eventTypes[event], () => scheduleLive());
     }
-    log('loaded');
+    // Say which build is running, in the log and on the panel: an install that
+    // never updated looked exactly like the current one.
+    fetch(new URL('../manifest.json', import.meta.url))
+        .then((r) => r.json())
+        .then((m) => {
+            log(`loaded ${m.version}`);
+            $('#canonkeeper_settings .inline-drawer-header b').first().text(`Canonkeeper ${m.version}`);
+        })
+        .catch(() => log('loaded'));
 });

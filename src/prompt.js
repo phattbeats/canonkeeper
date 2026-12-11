@@ -2,6 +2,8 @@
 // scene starts); code builds the lorebook from it. Anything the model could
 // get wrong about SillyTavern's entry format, it never gets to write.
 
+import { keyRegex } from './match.js';
+
 const RULES = `Rules:
 - Use only what the transcript states. Never invent detail. If something is unclear, leave it out.
 - One entry per real entity. If a character is first known by an epithet or title ("the cartographer") and later named, that is one entity under its name, with the epithet as a key. Never split one entity across two entries, and never merge two entities into one.
@@ -54,6 +56,20 @@ export const FIELD_GUIDE = `Fields:
 - caseSensitive: true when one of its keys is also an ordinary word the story uses in lowercase with another meaning (a person named after a bird or a colour), so only the capitalised form should trigger it.
 - cascade: true when the entry's text should be allowed to trigger other entries it mentions. Use false only for broad entries that mention almost everything.
 - throttle: messages to wait after the entry fires before it may fire again. 0 for nearly everything.`;
+
+/**
+ * The guide for a budgeted book (render.js): what is recorded is short and
+ * concrete, and nothing is padded to a length. The book's size is decided
+ * when it is rendered, against the turn's budget, so the ledger only has to
+ * be complete and exact.
+ */
+export const LEAN_GUIDE = FIELD_GUIDE.slice(0, FIELD_GUIDE.indexOf('- facts:')) + `- facts: what the story establishes about the entity, each one short (one sentence), citing the message ids it comes from. One fact per detail, never a summary. Keep the exact specifics the story gives, word for word where it matters: names, numbers, codes, passwords, inscriptions, prices, dates, places, objects and who holds them, injuries, promises, secrets, and who holds which role. When something changes (a role passes to someone else, a relationship turns, something is moved, lost or hidden, someone leaves or dies), state the new situation as its own fact, so the latest state is on record. A fact that involves another entity names it. Tag each fact with a section: "appearance", "personality", "voice", "relationships" or "history", and a weight: 3 when the story would go wrong if it were forgotten (a name, number, code, password, inscription, price or debt; a secret, a promise or a threat; an injury; where something is kept or hidden; who holds a role now; how two characters stand with each other now), 2 for what is useful to keep (looks, habits, how someone talks, what happened in a scene), 1 for colour (a passing gesture, a mood, a one-off action). A main character gets every such fact the story gives; a minor one what the story gives it. Don't restate what is already listed for an entity.
+- quotes: a main character gets 1-2 lines that show how they talk; others none unless a line matters to the plot. Copy the words exactly as they appear in the message, character for character, with the id of that message. A quote that is not word for word in the message it cites is thrown away.
+` + FIELD_GUIDE.slice(FIELD_GUIDE.indexOf('- caseSensitive:'));
+
+const LEAN_SHAPE = SHAPE.replace('"section": "appearance" | "personality" | "voice" | "relationships" | "history", "messages"', '"section": "appearance" | "personality" | "voice" | "relationships" | "history", "weight": 3 | 2 | 1, "messages"').replace('"section": "what" | "why", "messages"', '"section": "what" | "why", "weight": 3 | 2 | 1, "messages"');
+
+const LEAN_ROOM = (room) => `Your reply has room for about ${room} entities. Every entity the rules call for (every named character, place, object, event, group and thread) gets an entry. List all the entities first, then the scenes.`;
 
 // The two-step build (src/deepen.js): the first call is about breadth, the
 // roster of every entity and every scene, each with a few short facts; later
@@ -116,9 +132,9 @@ const ROOM_BREADTH = (room) => `Your reply has room for about ${room} entities. 
 /** The first call of the two-step build: scenes and roster, short. */
 const BREADTH = { guide: `Fields:\n${cutRule}${sceneEntryRule}${ROSTER_GUIDE.replace(/^Fields:\n/, '')}`, shape: SHAPE_BOTH, room: ROOM_BREADTH };
 
-export function buildPrompt(messages, outputTokens, { depth = false } = {}) {
+export function buildPrompt(messages, outputTokens, { depth = false, lean = false } = {}) {
     const room = Math.floor(outputTokens / TOKENS_PER_ENTITY);
-    const f = depth ? BREADTH : { guide: FIELD_GUIDE, shape: SHAPE, room: ROOM };
+    const f = lean ? { guide: LEAN_GUIDE, shape: LEAN_SHAPE, room: LEAN_ROOM } : depth ? BREADTH : { guide: FIELD_GUIDE, shape: SHAPE, room: ROOM };
     return {
         system: SYSTEM,
         user: `${f.guide}\n\nReturn JSON in exactly this shape:\n${f.shape}\n\n${f.room(room)}\n\nThe transcript has ${messages.length} messages, ids 0 to ${messages.length - 1}.\n\n<transcript>\n${renderTranscript(messages)}\n</transcript>`,
@@ -161,7 +177,7 @@ export function sceneRange(from, to, count) {
  * end of the previous part (shown, not reported on), `from`..`to` the part,
  * and message `to + 1`, if there is one, is shown as the next part's start.
  */
-export function buildPartPrompt(messages, { part, from, to, context, known, brief, outputTokens, depth = false }) {
+export function buildPartPrompt(messages, { part, from, to, context, known, brief, outputTokens, depth = false, lean = false }) {
     const room = Math.floor(outputTokens / TOKENS_PER_ENTITY);
     const ctx = context
         ? `<context from="${context[0]}" to="${context[1]}">\n${renderTranscript(messages.slice(context[0], context[1] + 1))}\n</context>\n\n`
@@ -173,7 +189,7 @@ export function buildPartPrompt(messages, { part, from, to, context, known, brie
 `;
     const entitiesLine = `- entities: every entity messages ${from} to ${to} establish something about, known or new. For a known entity, use its name exactly as <known_entities> lists it, and add only what this part establishes that its kept facts don't already cover, in the same sections, and add quotes only if you can give new ones. A known entity that becomes a main character: say main true. A scene already listed under <known_entities> is reported by its listed name and start only if this part continues it. One exception: when this part gives the proper name of an entity listed under an epithet or title ("the cartographer" turns out to be "Ines Vell"), report it under its proper name with the listed name among its keys.
 `;
-    const f = depth ? BREADTH : { guide: FIELD_GUIDE, shape: SHAPE, room: ROOM };
+    const f = lean ? { guide: LEAN_GUIDE, shape: LEAN_SHAPE, room: LEAN_ROOM } : depth ? BREADTH : { guide: FIELD_GUIDE, shape: SHAPE, room: ROOM };
     const guide = `This is part ${part}: messages ${from} to ${to} of ${messages.length}. ${part > 1 ? '<known_entities> lists what the earlier parts found.' : 'It is the first part.'}${context ? ` Messages ${context[0]} to ${context[1]}, in <context>, end the previous part; they are there so you can follow the story across the cut, and were already read.` : ''}${next == null ? ' It is the last part.' : ` Message ${next}, in <next_part_starts>, begins the next part.`}
 Report:
 ${scenesLine}${entitiesLine}- Every fact must cite messages from ${from} to ${to}. Report nothing from <context> or <next_part_starts> but scene starts.`;
@@ -218,16 +234,38 @@ export const UPDATE_GUIDE =`This story already has a lorebook. The passages belo
  * facts the passages used to support, so an unchanged fact comes back worded
  * as it was.
  */
-export function buildUpdatePrompt(messages, windows, known, previous, changed, outputTokens) {
+/** How many of a known entity's facts an update shows: its latest ones. */
+export const ROSTER_FACTS = 12;
+
+/**
+ * The known entities for an update. Only those the passages name show their
+ * facts, and only their latest few: the model needs them to tell what is
+ * new. The rest are listed by name and keys, so nothing is entered twice.
+ * Without this the prompt grows with the whole book on every scene.
+ */
+export function rosterForPassages(known, text) {
+    const named = (e) => [e.name, ...(e.keys ?? [])].some((k) => k && keyRegex(k, !!e.caseSensitive).test(text));
+    return known.map((e) => {
+        const inScene = e.kind === 'scene' ? false : named(e);
+        if (!inScene) return rosterLine(e, true);
+        const facts = [...e.facts].sort((a, b) => Math.max(...a.messages) - Math.max(...b.messages));
+        const shown = facts.slice(-ROSTER_FACTS);
+        const hidden = facts.length - shown.length;
+        return rosterLine({ ...e, facts: shown }, false) + (hidden ? `\n  (${hidden} earlier facts kept, not shown)` : '');
+    }).join('\n');
+}
+
+export function buildUpdatePrompt(messages, windows, known, previous, changed, outputTokens, { lean = false } = {}) {
     const room = Math.floor(outputTokens / TOKENS_PER_ENTITY);
-    const roster = renderRoster(known);
+    const passageText = windows.map(([from, to]) => messages.slice(from, to + 1).map((m) => m.text).join('\n')).join('\n');
+    const roster = rosterForPassages(known, passageText);
     const prior = previous.map((p) => `- ${p.name}: ${p.text} [${p.messages.join(', ')}]`).join('\n');
     const passages = windows
         .map(([from, to]) => `<passage from="${from}" to="${to}">\n${renderTranscript(messages.slice(from, to + 1), changed)}\n</passage>`)
         .join('\n\n');
     return {
         system: UPDATE_SYSTEM,
-        user: `${FIELD_GUIDE}\n\n${UPDATE_GUIDE}\n\nReturn JSON in exactly this shape:\n${SHAPE}\n\n${ROOM(room)}\n\nThe whole transcript has ${messages.length} messages, ids 0 to ${messages.length - 1}.\n\n<known_entities>\n${roster || '(none)'}\n</known_entities>\n\n<previous_facts>\n${prior || '(none)'}\n</previous_facts>\n\n<passages>\n${passages}\n</passages>`,
+        user: `${lean ? LEAN_GUIDE : FIELD_GUIDE}\n\n${UPDATE_GUIDE}\n\nReturn JSON in exactly this shape:\n${lean ? LEAN_SHAPE : SHAPE}\n\n${(lean ? LEAN_ROOM : ROOM)(room)}\n\nThe whole transcript has ${messages.length} messages, ids 0 to ${messages.length - 1}.\n\n<known_entities>\n${roster || '(none)'}\n</known_entities>\n\n<previous_facts>\n${prior || '(none)'}\n</previous_facts>\n\n<passages>\n${passages}\n</passages>`,
     };
 }
 

@@ -331,3 +331,13 @@ test('mid-chat, with the book a scene behind, a fix from the live queue can be a
     const entry = st.books[state.book].entries[String(f.uids[0])];
     assert.ok(!entry || !entry.content.includes(f.claim), 'the fact is gone from the book');
 });
+
+test('a long scene with no cut is closed every MAX_OPEN_SCENE judged messages, so the book keeps up', async () => {
+    const { softBreak, MAX_OPEN_SCENE } = await import('../src/live.js');
+    const live = { starts: [12], hashes: Array.from({ length: 12 + 2 * MAX_OPEN_SCENE + 5 }, (_, i) => `h${i}`) };
+    const r = softBreak(live);
+    assert.deepEqual(r.added, [12 + MAX_OPEN_SCENE, 12 + 2 * MAX_OPEN_SCENE]);
+    assert.deepEqual(r.live.starts, [12, ...r.added]);
+    assert.deepEqual(softBreak(r.live).added, [], 'nothing more until the open scene grows again');
+    assert.deepEqual(softBreak({ starts: [], hashes: ['a', 'b'] }).added, []);
+});

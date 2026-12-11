@@ -48,6 +48,7 @@ export function readReply(text, messageCount) {
                 messages: [...new Set(f.messages.filter(validId))].sort((a, b) => a - b),
                 ...(isStr(f.section) ? { section: f.section.trim().toLowerCase() } : {}),
                 ...(isStr(f.part) ? { part: f.part.trim() } : {}),
+                ...([1, 2, 3].includes(f.weight) ? { weight: f.weight } : {}),
             }))
             .filter((f) => f.messages.length); // a fact with no valid source is not a fact
     // Quotes are only shaped here; whether each is word for word in its message is compile's check.

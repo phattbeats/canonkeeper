@@ -12,7 +12,7 @@
 import { update } from '../src/update.js';
 import { describe } from '../src/plan.js';
 import { hashOf } from '../src/fingerprint.js';
-import { seed, rewind, detect, updateTarget, logCycle, isLive, DEFAULT_CADENCE } from '../src/live.js';
+import { seed, rewind, detect, softBreak, updateTarget, logCycle, isLive, DEFAULT_CADENCE } from '../src/live.js';
 import { audit, accept, checkHand, dismiss, openFindings, coveredPart } from '../src/audit.js';
 import { clip } from '../src/clip.js';
 import { recall, DEFAULT_RECALL } from '../src/recall.js';
@@ -29,6 +29,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // then the main characters and scenes in full): deeper entries and the
     // whole roster, for more model calls. Off, it is one call.
     depth: true,
+    // Budget: the book is rendered to what one roleplay turn can afford
+    // (src/render.js), from the roleplay model's own context and reply size.
+    // On, it reads the story in one call per part and ignores depth.
+    budget: true,
+    // The ceiling the book's per-turn budget grows to, in percent of the
+    // roleplay context (render.js).
+    budgetShare: 15,
     // Live mode: off until turned on. The detector's profile defaults to the
     // writer's; a cheap fast model is the point.
     live: false,
@@ -168,6 +175,7 @@ async function syncBook(st, { messages, ledger, starts, log }) {
         starts,
         foreign,
         depth: !!st.settings.depth,
+        render: st.settings.budget ? st.settings.roleplay ?? {} : null,
     });
 
     if (st.currentChatId() !== st.chatId) throw new Error('the chat was switched during the run; nothing was written. Run /canon again');
@@ -310,6 +318,12 @@ export async function runLive(st) {
             : `detection failed: ${d.detection.error}; trying again after ${cadence} more messages`);
     }
     if (st.currentChatId() !== st.chatId) return null;
+    const soft = softBreak(live);
+    if (soft.added.length) {
+        live = soft.live;
+        cycle.soft = soft.added;
+        log(`no scene cut for ${soft.added.length > 1 ? 'a long time' : 'a while'}: closing the open scene at message ${soft.added.join(', ')}`);
+    }
 
     const extra = {};
     const target = updateTarget(live, state.ledger, messages);

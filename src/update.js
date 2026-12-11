@@ -32,7 +32,7 @@ function canonOf(ledger) {
         name: e.name,
         keys: [...e.keys],
         ...extrasOf(e),
-        facts: e.facts.map((f) => ({ text: f.text, messages: [...f.messages], ...(f.section ? { section: f.section } : {}), ...(f.part ? { part: f.part } : {}) })),
+        facts: e.facts.map((f) => ({ text: f.text, messages: [...f.messages], ...(f.section ? { section: f.section } : {}), ...(f.part ? { part: f.part } : {}), ...(f.weight ? { weight: f.weight } : {}) })),
         ...(e.quotes?.length ? { quotes: structuredClone(e.quotes) } : {}),
         caseSensitive: e.caseSensitive,
         cascade: e.cascade,
@@ -153,7 +153,7 @@ function merge(canon, found, previous, fresh, review, renamed) {
             const before = restatedFrom(name, fact.text);
             if (before) {
                 restatedNow.add(tag(name, fact.text));
-                facts.push({ text: fact.text, messages: [...new Set([...fact.messages, ...before])].sort((x, y) => x - y), ...(fact.section ? { section: fact.section } : {}), ...(fact.part ? { part: fact.part } : {}) });
+                facts.push({ text: fact.text, messages: [...new Set([...fact.messages, ...before])].sort((x, y) => x - y), ...(fact.section ? { section: fact.section } : {}), ...(fact.part ? { part: fact.part } : {}), ...(fact.weight ? { weight: fact.weight } : {}) });
             }
             else if (fact.messages.some((id) => fresh.has(id))) facts.push(fact);
             else if (stand-- > 0) facts.push(fact);
@@ -195,14 +195,14 @@ function merge(canon, found, previous, fresh, review, renamed) {
  * pinned entry, every clip and every entry Canonkeeper didn't write held, and entries
  * kept on their uids by title. Then the same diff as any other run.
  */
-async function rebuild({ book, messages, generate, contextTokens, maxOutputTokens, outputShare, foreign, depth }) {
+async function rebuild({ book, messages, generate, contextTokens, maxOutputTokens, outputShare, foreign, depth, render }) {
     const entries = Object.values(book.entries);
     const held = entries.filter((e) => e.canonkeeper?.pinned || e.canonkeeper?.clip || !e.canonkeeper);
     const uids = new Map(entries.map((e) => [fold(e.comment ?? ''), e.uid]));
     const nextUid = Math.max(-1, ...entries.map((e) => e.uid)) + 1;
     let calls = 0;
     const counted = (req) => (calls++, generate(req));
-    const fresh = await build({ messages, generate: counted, contextTokens, maxOutputTokens, outputShare, pinned: held, foreign, uids, nextUid, depth });
+    const fresh = await build({ messages, generate: counted, contextTokens, maxOutputTokens, outputShare, pinned: held, foreign, uids, nextUid, depth, render });
     const ops = plan(book, Object.values(fresh.book.entries));
     return {
         book: apply(book, ops),
@@ -226,10 +226,10 @@ async function rebuild({ book, messages, generate, contextTokens, maxOutputToken
  * list of writes made (empty means none), `held` the entries kept as they
  * were and why, `calls` the model calls made. The input book is not mutated.
  */
-export async function update({ book, ledger, messages, generate, contextTokens, maxOutputTokens, outputShare, starts, foreign = [], depth = false }) {
+export async function update({ book, ledger, messages, generate, contextTokens, maxOutputTokens, outputShare, starts, foreign = [], depth = false, render = null }) {
     if (!messages.length) throw new Error('empty transcript');
     if (ledger?.version !== LEDGER_VERSION) {
-        const out = await rebuild({ book, messages, generate, contextTokens, maxOutputTokens, outputShare, foreign, depth });
+        const out = await rebuild({ book, messages, generate, contextTokens, maxOutputTokens, outputShare, foreign, depth, render });
         return starts ? withScenes(out, starts, messages.length) : out;
     }
 
@@ -262,7 +262,7 @@ export async function update({ book, ledger, messages, generate, contextTokens, 
             const facts = [];
             for (const f of e.facts) {
                 const ids = f.messages.map((id) => toNew[id] ?? null);
-                if (ids.every((id) => id != null)) facts.push({ text: f.text, messages: ids });
+                if (ids.every((id) => id != null)) facts.push({ ...f, messages: ids });
                 else {
                     e.slot ??= facts.length;
                     previous.push({ name: e.name, text: f.text, messages: ids.filter((id) => id != null) });
@@ -277,7 +277,7 @@ export async function update({ book, ledger, messages, generate, contextTokens, 
 
         if (windows.length) {
             budget = planBudget({ contextTokens, maxOutputTokens, outputShare });
-            const prompt = buildUpdatePrompt(messages, windows, canon, previous, new Set(fresh), budget.output);
+            const prompt = buildUpdatePrompt(messages, windows, canon, previous, new Set(fresh), budget.output, { lean: !!render });
             const needed = estimateTokens(prompt.system + prompt.user);
             if (needed > budget.input) throw new TooLongError(needed, budget.input);
             budget = { ...budget, promptEstimate: needed, windows };
@@ -301,7 +301,7 @@ export async function update({ book, ledger, messages, generate, contextTokens, 
     if (starts) scenes = sceneStarts(starts, messages.length);
     // A scene entry whose scene is gone (its boundary moved or was dropped) goes with it.
     canon = canon.filter((e) => e.kind !== 'scene' || e.start === 0 || scenes.includes(e.start));
-    const compiled = compile(canon, messages, { pinned: kept, foreign, uids, nextUid: ledger.nextUid, deleted, timeline: ledger.timeline });
+    const compiled = compile(canon, messages, { pinned: kept, foreign, uids, nextUid: ledger.nextUid, deleted, timeline: ledger.timeline, render });
     const ops = plan(book, compiled.entries);
     return {
         book: apply(book, ops),

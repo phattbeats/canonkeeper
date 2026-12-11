@@ -357,3 +357,16 @@ test('held entries: pinned, hand-edited, foreign; unpinning does not count as an
     titled(book, 'Wren').key.push('the runner');
     assert.deepEqual(heldEntries(book, first.ledger.written).map((h) => [h.entry.comment, h.reason]), [['Wren', 'edited by hand']]);
 });
+
+// ── an update keeps what it doesn't re-read ─────────────────────────────────
+
+test('an update keeps the section and weight of every fact it does not re-read', async () => {
+    const first = await built([]);
+    // Tag every fact, as a deep or budgeted build does.
+    for (const e of first.ledger.entities) for (const f of e.facts) Object.assign(f, { section: 'history', weight: 3 });
+    const now = [...messages, { id: 81, name: 'Tamsin', text: 'Onward.' }];
+    const again = await update({ book: first.book, ledger: first.ledger, messages: now, generate: async () => reply([]), contextTokens: CONTEXT });
+    const kept = again.ledger.entities.flatMap((e) => e.facts);
+    assert.ok(kept.length > 10);
+    assert.deepEqual(kept.filter((f) => f.section !== 'history' || f.weight !== 3).map((f) => f.text), []);
+});

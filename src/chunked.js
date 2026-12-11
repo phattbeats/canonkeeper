@@ -68,10 +68,10 @@ function contextFor(messages, from, scenes, input) {
  * The longest part from `from` whose whole prompt fits the window. Throws
  * TooLongError when not even one message fits beside the roster.
  */
-function sizePart(messages, from, part, known, scenes, budget, depth) {
+function sizePart(messages, from, part, known, scenes, budget, depth, lean = false) {
     const brief = estimateTokens(renderRoster(known)) > budget.input * ROSTER_SHARE;
     const context = contextFor(messages, from, scenes, budget.input);
-    const prompt = (to) => buildPartPrompt(messages, { part, from, to, context, known, brief, outputTokens: budget.output, depth });
+    const prompt = (to) => buildPartPrompt(messages, { part, from, to, context, known, brief, outputTokens: budget.output, depth, lean });
     const fixed = prompt(from - 1);
     let left = budget.input - estimateTokens(fixed.system + fixed.user) - 50; // 50: the ids in the header grow
     let to = from - 1;
@@ -130,7 +130,7 @@ async function reconcile(canon, generate, budget, messageCount, review) {
  * this when the story doesn't fit; `ledger.chunked` records the parts and the
  * reconciliation, so the result is never taken for a one-shot build.
  */
-export async function buildChunked({ messages, generate, budget, pinned = [], foreign = [], uids, nextUid, depth = false }) {
+export async function buildChunked({ messages, generate, budget, pinned = [], foreign = [], uids, nextUid, depth = false, render = null }) {
     const canon = [];
     const scenes = new Set();
     const review = [];
@@ -140,7 +140,7 @@ export async function buildChunked({ messages, generate, budget, pinned = [], fo
     const counted = (req) => (calls++, generate(req));
 
     for (let from = 0, part = 1; from < messages.length; part++) {
-        const { to, context, brief, prompt, needed } = sizePart(messages, from, part, canon, scenes, budget, depth);
+        const { to, context, brief, prompt, needed } = sizePart(messages, from, part, canon, scenes, budget, depth, !!render);
         const reply = depth
             ? await askBreadth(
                   counted,
@@ -167,7 +167,7 @@ export async function buildChunked({ messages, generate, budget, pinned = [], fo
     const reconciliation = await reconcile(canon, counted, budget, messages.length, review);
 
     const boundaries = [...scenes].sort((a, b) => a - b);
-    const compiled = compile(canon, messages, { pinned, foreign, uids, nextUid });
+    const compiled = compile(canon, messages, { pinned, foreign, uids, nextUid, render });
     return {
         book: toBook(compiled.entries),
         scenes: { boundaries },

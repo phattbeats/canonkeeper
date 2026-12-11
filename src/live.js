@@ -171,6 +171,30 @@ export async function detect({ live, messages, generate, cadence = DEFAULT_CADEN
 }
 
 /**
+ * A scene this long with no cut is closed anyway. A chat that never skips
+ * time (one long evening, played turn by turn) has no scene ends, and live
+ * mode, which updates when a scene ends, would never update at all. So once
+ * the open scene has MAX_OPEN_SCENE judged messages, it is split there: the
+ * book covers it, and each update re-reads at most that many messages.
+ */
+export const MAX_OPEN_SCENE = 30;
+
+/** Adds the soft breaks a long open scene needs. Returns { live, added }. */
+export function softBreak(live, max = MAX_OPEN_SCENE) {
+    const judged = live.hashes?.length ?? 0;
+    const starts = [...live.starts];
+    const added = [];
+    let last = starts.at(-1) ?? 0;
+    while (judged - last > max) {
+        last += max;
+        starts.push(last);
+        added.push(last);
+    }
+    if (!added.length) return { live, added };
+    return { live: { ...live, starts, soft: [...(live.soft ?? []), ...added] }, added };
+}
+
+/**
  * How many messages the book should cover now: through the end of the last
  * finished scene, or further if the ledger already covers more (a /canon run
  * that read the open scene too). 0 when the ledger already matches exactly.

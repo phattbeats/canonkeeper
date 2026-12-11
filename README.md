@@ -4,7 +4,7 @@ Canonkeeper turns a SillyTavern roleplay chat into a correct, self-maintaining W
 
 It's a clean-room build. It's written from its own spec and SillyTavern's public APIs and lorebook format, and not from any other extension's code.
 
-**Status: build step 7 (the optional extras).** The core turns a transcript file into a complete lorebook in one model call (step 1), then keeps it up to date as the chat changes, re-reading only the scenes that changed (step 2). The repo is also a SillyTavern extension, so `/canon` runs the same core inside SillyTavern (step 3). A story too long for the model's window is read in parts, and the book says so (step 4). With live mode on, the book keeps up while you play: a cheap model notices when a scene ends, and the scene that ended goes through step 2's update (step 5). `/canon-audit` checks the book: plain code finds what's technically wrong, a model checks every claim against the messages it cites, and every fix waits for you to accept it (step 6). Two optional extras come last: recall adds a few more entries the open scene is about to each reply, and a passage you highlight becomes an entry (step 7). Neither can change the story when it fails. The command line still works for offline runs.
+**Status: 1.0 (budget mode).** The book is sized to one roleplay turn and grows with the story (see The budgeted book). Earlier: build step 7, the optional extras. The core turns a transcript file into a complete lorebook in one model call (step 1), then keeps it up to date as the chat changes, re-reading only the scenes that changed (step 2). The repo is also a SillyTavern extension, so `/canon` runs the same core inside SillyTavern (step 3). A story too long for the model's window is read in parts, and the book says so (step 4). With live mode on, the book keeps up while you play: a cheap model notices when a scene ends, and the scene that ended goes through step 2's update (step 5). `/canon-audit` checks the book: plain code finds what's technically wrong, a model checks every claim against the messages it cites, and every fix waits for you to accept it (step 6). Two optional extras come last: recall adds a few more entries the open scene is about to each reply, and a passage you highlight becomes an entry (step 7). Neither can change the story when it fails. The command line still works for offline runs.
 
 ## The one-shot core (`src/`)
 
@@ -42,6 +42,35 @@ How it works:
 6. **Scene entries and the Timeline.** Each scene the model reports comes with when, where, who, a line, facts (what happened, and why it matters) and quotes, and becomes an entry titled `Scene: ...`. Its keys are what is distinctive to the scene (place, event, object). A scene key that an entity also holds goes to the entity. One constant entry, **Timeline**, lists the scenes in story order, one line each. It is built from the scene entries, keeps its uid in `ledger.timeline`, and if a human edits, pins or deletes it, a run leaves it alone. In the ledger a scene is an entity with `kind: "scene"` and a `start`, so it is re-read, audited, held and renamed like any other. An edit to a scene's messages re-reads it, and an edit to a message a quote cites removes the quote.
 7. **Provenance on every fact.** Each entry carries `canonkeeper.facts[]` with the source ranges for each fact, and `canonkeeper.sources` is their union.
 8. **Re-runs** are step 2, below.
+
+## The budgeted book (1.0, `src/render.js`)
+
+The book exists to carry the story that has scrolled out of the roleplay prompt, and every token it adds is taken from that same prompt. Through 0.9 the book was sized by depth targets ("a main character needs 1,000+ characters"), with no ceiling. On a 200-message chat with recursion on (SillyTavern's default), it injected the whole book on every turn: about 17k tokens, overflowing a 75k context's World Info budget and pushing the chat itself out of the prompt. With budget mode on (the default), the book is sized to one turn:
+
+- **The per-turn budget follows the story.** The window is what the roleplay context holds after the reply reserve, the card and the book. While the whole story fits in it, the budget is 1% of the context. It rises as the story outgrows the window and reaches the ceiling once the story outside the window is as long as the window itself. The ceiling is **Book budget ceiling** in the panel: 15% of the context by default, capped at 12,000 tokens. The context and the reply reserve come from SillyTavern's own API settings.
+- **Entries are capped to fit, and the caps adapt to how often an entry fires.** Every entry starts generous. While the 90th-percentile turn of the latest 60 is over budget, the entries that fire on the over-budget turns shrink, and no others. A main character, named on every turn, pays for that. A cook who hates cinnamon, named now and then, keeps his detail.
+- **The ledger keeps every fact; an entry shows the best ones.** In budget mode the model rates each fact: 3 when forgetting it would break the story (names, numbers, codes, debts, secrets, promises, injuries, where something is hidden, who holds a role now), 2 when it is useful, 1 when it is colour. It is not asked for any minimum length. A capped entry shows, best first: the weight, then what only the book can still carry (every message it cites has left the window), then the concrete (numbers, names, quoted words), then the latest, so a changed state wins. A weight-3 fact that names another entity is also offered to that entity's entry, ranked below the entry's own facts.
+- **Nothing cascades.** Every budgeted entry has `preventRecursion`, so one entry's text never pulls in the rest of the book.
+- **The Story so far** (the constant entry, formerly the Timeline) lists only the scenes that have left the window. As it fills, the oldest lines shrink to titles, then fold into one "Earlier" line.
+- **Live mode closes a scene that never ends.** A chat played as one long scene (no time skips) gave live mode nothing to update on: in the real-ST run, 53 messages and 0 updates. Once the open scene has 30 judged messages, it is closed there (`softBreak` in `src/live.js`), so the book keeps up and each update re-reads a bounded stretch.
+- **The update prompt stays bounded.** An update lists every known entity, but only the ones its passages name show their facts, and then only their latest 12. Before, every scene resent the whole book, so a 500-message chat sent 71k-token prompts by the end. Now they stay under 25k.
+
+Budget mode reads the story in one call per part, with no depth steps.
+
+### Does the story remember? (`harness/memory.js`)
+
+This is the test that measures what the book is for. A probe is a question asked late in a chat about a detail from much earlier. For each probe the prompt is assembled as SillyTavern assembles it: World Info from the last `scan depth` messages, with recursion, filled by order up to the World Info budget; then as much chat history as still fits. The roleplay model (Haiku) answers the probe, and the reply is judged. Scores are kept apart for probes the history could still answer and probes only the book could. The cost is the World Info tokens injected.
+
+```bash
+node harness/memory.js --chat <st.jsonl> --probes <probes.json> --card <card.md> --book <book.json|snapshot dir|none> \
+     [--context 75000] [--response 32000] [--budget-pct 25] [--scan-depth 2] [--old-only] --out <result.json>
+node harness/curve.js <st.jsonl> <snapshot dir> [--every 25]       # World Info tokens per turn as the chat grows
+node harness/rebudget.js <ledger.json|snapshot dir> <st.jsonl> --out <book|dir> [--context] [--response] [--maxShare] [--maxTokens]
+node harness/live-sim.js <st.jsonl> --out <dir> --budget --rp-context 75000 --rp-response 32000 --snap-every 25   # live mode, offline
+CK_OPENAI_URL=http://<proxy>/v1 ...                                # any of the above against an OpenAI-compatible endpoint
+```
+
+`harness/live/st-golden.mjs` is the golden path in a real SillyTavern: a new chat, a Haiku player writing the user's side for 100 turns, Haiku writing every reply, live mode and the budget on. The player tells the character eight specific things early on and asks about them at the end. SillyTavern's own `WORLD_INFO_ACTIVATED` events record what was really injected on each turn.
 
 ## Long stories: the chunked fallback (`src/chunked.js`)
 

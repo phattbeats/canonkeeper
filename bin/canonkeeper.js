@@ -34,6 +34,7 @@ import { update } from '../src/update.js';
 import { describe } from '../src/plan.js';
 import { audit, accept, checkHand, parseMessageList, dismiss, describeFinding, openFindings } from '../src/audit.js';
 import { claudeCli } from '../src/models/claude-cli.js';
+import { openaiChat } from '../src/models/openai.js';
 import { replay, recording } from '../src/models/replay.js';
 
 const DEFAULT_CONTEXT = 200000;
@@ -67,6 +68,7 @@ function parseArgs(argv) {
 
 function model(args) {
     if (args.replay) return replay(readJson(args.replay));
+    if (process.env.CK_OPENAI_URL) return openaiChat({ model: args.model, url: process.env.CK_OPENAI_URL });
     return claudeCli({ model: args.model });
 }
 

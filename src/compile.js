@@ -7,6 +7,7 @@
 
 import { firesOn, spellings, keyRegex } from './match.js';
 import { checkQuotes } from './quotes.js';
+import { renderBudgeted } from './render.js';
 
 /** A key firing on more than this share of messages retrieves nothing useful. */
 export const MAX_FIRE_FRACTION = 0.8;
@@ -128,7 +129,7 @@ function coveredBy(e, foreign) {
  * decision with its reason. `deleted` maps each deleted uid still in the
  * canon to its entity's name.
  */
-export function compile(entities, messages, { pinned = [], foreign = [], uids = new Map(), nextUid = 0, deleted = new Set(), timeline = null } = {}) {
+export function compile(entities, messages, { pinned = [], foreign = [], uids = new Map(), nextUid = 0, deleted = new Set(), timeline = null, render = null } = {}) {
     const review = [];
     const maxFires = Math.floor(messages.length * MAX_FIRE_FRACTION);
 
@@ -144,7 +145,7 @@ export function compile(entities, messages, { pinned = [], foreign = [], uids = 
         const { kept, removed } = checkQuotes(e.quotes, messages);
         e.quotes = kept;
         for (const r of removed) review.push({ name: e.name, reason: `quote removed, ${r.why}: "${r.quote}"`, quote: r.quote });
-        if (e.main && contentLength(e) < MIN_PROFILE) review.push({ name: e.name, reason: `main character, but its profile is ${contentLength(e)} characters (under ${MIN_PROFILE})` });
+        if (!render && e.main && contentLength(e) < MIN_PROFILE) review.push({ name: e.name, reason: `main character, but its profile is ${contentLength(e)} characters (under ${MIN_PROFILE})` });
     }
     const held = [];
     const gone = [];
@@ -301,7 +302,21 @@ export function compile(entities, messages, { pinned = [], foreign = [], uids = 
         taken.add(timelineUid);
         timelineEntry = toTimeline(timelineUid, scenesIn);
     }
-    const entries = [...pinned.map((p) => structuredClone(p)), ...shipped.map((c) => toEntry(c.uid, c)), ...(timelineEntry ? [timelineEntry] : [])];
+    let built = shipped.map((c) => toEntry(c.uid, c));
+    let budgetReport = null;
+    if (render) {
+        // Budgeted: every entry sized to what one turn can afford (render.js).
+        const asEntries = ({ contents, story }) => [
+            ...pinned,
+            ...shipped.map((c) => ({ key: c.keys, caseSensitive: c.caseSensitive, content: contents.get(c.uid) })),
+            ...(timelineEntry ? [{ constant: true, content: story }] : []),
+        ];
+        const r = renderBudgeted({ entities: shipped, scenes: scenesIn, messages, policy: render, renderContent, entryFor: asEntries });
+        built = built.map((e) => ({ ...e, content: r.contents.get(e.uid), preventRecursion: true }));
+        if (timelineEntry) timelineEntry = { ...timelineEntry, comment: 'Story so far', content: r.story || 'The whole story so far is still in the recent chat.', preventRecursion: true };
+        budgetReport = r.report;
+    }
+    const entries = [...pinned.map((p) => structuredClone(p)), ...built, ...(timelineEntry ? [timelineEntry] : [])];
     entries.sort((a, b) => a.uid - b.uid);
 
     // 5. The ledger: every entity, as the model gave it, with what became of it.
@@ -318,7 +333,7 @@ export function compile(entities, messages, { pinned = [], foreign = [], uids = 
         ...unshipped.map((c) => record(c.name, null, { keys: [], caseSensitive: c.caseSensitive, dropped: c.dropped, anchor: null })),
     ];
     const maxUid = Math.max(nextUid - 1, ...[...taken].filter(Number.isInteger));
-    return { entries, ledger, review, contested, timeline: timelineUid, nextUid: maxUid + 1, deleted: Object.fromEntries(gone.map((e) => [String(uids.get(fold(e.name))), e.name])) };
+    return { entries, ledger, review, contested, timeline: timelineUid, nextUid: maxUid + 1, budget: budgetReport, deleted: Object.fromEntries(gone.map((e) => [String(uids.get(fold(e.name))), e.name])) };
 }
 
 /** A main character's entry is expected to run at least this long. */
@@ -432,7 +447,7 @@ export function toEntry(uid, c) {
             pinned: false,
             ...(c.kind ? { kind: c.kind } : {}),
             ...(c.kind === 'scene' ? { start: c.start } : {}),
-            facts: c.facts.map((f) => ({ text: f.text, sources: toRanges(f.messages), ...(f.section ? { section: f.section } : {}), ...(f.part ? { part: f.part } : {}) })),
+            facts: c.facts.map((f) => ({ text: f.text, sources: toRanges(f.messages), ...(f.section ? { section: f.section } : {}), ...(f.part ? { part: f.part } : {}), ...(f.weight ? { weight: f.weight } : {}) })),
             ...(c.quotes?.length ? { quotes: c.quotes } : {}),
             ...(c.anchor == null ? {} : { anchor: c.anchor }),
         },

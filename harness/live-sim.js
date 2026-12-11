@@ -31,7 +31,9 @@ import { join } from 'node:path';
 
 import { runLive, STATE_KEY } from '../adapter/run.js';
 import { update } from '../src/update.js';
-import { claudeCli } from '../src/models/claude-cli.js';
+import { claudeCli as cli } from '../src/models/claude-cli.js';
+import { openaiChat } from '../src/models/openai.js';
+const claudeCli = ({ model }) => (process.env.CK_OPENAI_URL ? openaiChat({ model, url: process.env.CK_OPENAI_URL }) : cli({ model }));
 import { replay, recording } from '../src/models/replay.js';
 import { DEFAULT_CADENCE } from '../src/live.js';
 import { dismissFinding } from '../adapter/run.js';
@@ -75,6 +77,11 @@ function parseArgs(argv) {
         else if (a === '--plant-at') args.plantAt = Number(argv[++i]);
         else if (a === '--plant') args.plant = argv[++i];
         else if (a === '--dismiss') args.dismiss = true;
+        else if (a === '--depth') args.depth = true;
+        else if (a === '--budget') args.budget = true;
+        else if (a === '--rp-context') args.rpContext = Number(argv[++i]);
+        else if (a === '--rp-response') args.rpResponse = Number(argv[++i]);
+        else if (a === '--snap-every') args.snapEvery = Number(argv[++i]);
         else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
         else args._.push(a);
     }
@@ -118,7 +125,7 @@ async function main() {
     const detectModel = args.replay ? replay(readJson(join(args.replay, 'detect-replies.json'))) : claudeCli({ model: args.detectModel });
     const writeModel = args.detectOnly ? async () => '{"scenes": [], "entities": []}'
         : args.replay ? replay(readJson(join(args.replay, 'write-replies.json'))) : claudeCli({ model: args.model });
-    const settings = { contextTokens: args.context, maxOutputTokens: 64000, cadence: args.cadence, detectContextTokens: args.detectContext };
+    const settings = { contextTokens: args.context, maxOutputTokens: 64000, cadence: args.cadence, detectContextTokens: args.detectContext, depth: !!args.depth, budget: !!args.budget, roleplay: { context: args.rpContext ?? 32000, response: args.rpResponse ?? 1000 } };
     const st = fakeST({ generate: recording(writeModel, writeReplies), detectGenerate: recording(detectModel, detectReplies), settings });
     const auditCalls = [];
     if (args.auditModel) {
@@ -146,6 +153,7 @@ async function main() {
     const plant = args.plantAt ? { at: null, wanted: args.plantAt, audits: [] } : null;
 
     const started = Date.now();
+    const timing = [];
     try {
         for (const message of chat) {
             st.chat.push(message);
@@ -164,6 +172,13 @@ async function main() {
                     plant.dismissedAt = st.chat.length;
                     console.log(`[${String(st.chat.length).padStart(3)}] dismissed ${f.id}`);
                 }
+            }
+            if (args.snapEvery && st.chat.length % args.snapEvery === 0) {
+                const name = st.metadata[STATE_KEY]?.book;
+                if (name && st.books[name]) writeJson(join(args.out, `book-${st.chat.length}.json`), st.books[name]);
+                if (st.metadata[STATE_KEY]?.ledger) writeJson(join(args.out, `ledger-${st.chat.length}.json`), st.metadata[STATE_KEY].ledger);
+                timing.push({ at: st.chat.length, ms: Date.now() - started, writeCalls: writeReplies.length, detectCalls: detectReplies.length, writeChars: writeReplies.reduce((x, r) => x + r.length, 0) });
+                writeJson(join(args.out, 'timing.json'), timing);
             }
             if (!cycle) continue;
             const d = cycle.detection;

@@ -81,19 +81,21 @@ export function makeLedger({ messages, budget, scenes, compiled, review, revisio
  * are only read; `uids` and `nextUid` keep entities on the uids they had
  * (see compile).
  */
-export async function build({ messages, generate, contextTokens, maxOutputTokens, outputShare, pinned = [], foreign = [], uids, nextUid, depth = false }) {
+export async function build({ messages, generate, contextTokens, maxOutputTokens, outputShare, pinned = [], foreign = [], uids, nextUid, depth = false, render = null }) {
+    // A budgeted book is one call per part, with the lean guide: depth is decided when it is rendered.
+    if (render) depth = false;
     if (!messages.length) throw new Error('empty transcript');
     const budget = planBudget({ contextTokens, maxOutputTokens, outputShare });
-    const prompt = buildPrompt(messages, budget.output, { depth });
+    const prompt = buildPrompt(messages, budget.output, { depth, lean: !!render });
     const needed = estimateTokens(prompt.system + prompt.user);
-    if (needed > budget.input) return buildChunked({ messages, generate, budget, pinned, foreign, uids, nextUid, depth });
+    if (needed > budget.input) return buildChunked({ messages, generate, budget, pinned, foreign, uids, nextUid, depth, render });
 
     const reply = depth
         ? await askBreadth(generate, { first: prompt, sweep: (from, to, known) => buildSweepPrompt(messages, { from, to, known, outputTokens: budget.output }) }, budget.output, messages.length, { messages, from: 0, to: messages.length - 1 })
         : await ask(generate, prompt, budget.output, messages.length);
     const review = [...reply.review];
     if (depth) await deepen({ messages, canon: reply.entities, from: 0, to: messages.length - 1, starts: reply.scenes, generate, budget, review, renamed: [] });
-    const compiled = compile(reply.entities, messages, { pinned, foreign, uids, nextUid });
+    const compiled = compile(reply.entities, messages, { pinned, foreign, uids, nextUid, render });
     return {
         book: toBook(compiled.entries),
         scenes: { boundaries: reply.scenes },
