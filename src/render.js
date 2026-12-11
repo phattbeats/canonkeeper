@@ -129,7 +129,7 @@ export function storySoFar(scenes, count, windowStart, cap) {
     const full = (x) => `${x.i + 1}. ${title(x.s)}${x.s.when ? ` (${x.s.when})` : ''}: ${x.s.line ?? x.s.facts?.[0]?.text ?? ''}`.trim();
     const short = (x) => `${x.i + 1}. ${title(x.s)}`;
     let lines = gone.map(full);
-    const text = () => ['What has happened so far (older scenes, no longer in the recent chat):', ...lines].join('\n');
+    const text = () => ['Earlier in the story:', ...lines].join('\n');
     for (let k = 0; k < gone.length && tok(text()) > cap; k++) lines[k] = short(gone[k]);
     if (tok(text()) > cap) {
         let folded = 0;

@@ -313,7 +313,7 @@ export function compile(entities, messages, { pinned = [], foreign = [], uids = 
         ];
         const r = renderBudgeted({ entities: shipped, scenes: scenesIn, messages, policy: render, renderContent, entryFor: asEntries });
         built = built.map((e) => ({ ...e, content: r.contents.get(e.uid), preventRecursion: true }));
-        if (timelineEntry) timelineEntry = { ...timelineEntry, comment: 'Story so far', content: r.story || 'The whole story so far is still in the recent chat.', preventRecursion: true };
+        if (timelineEntry) timelineEntry = { ...timelineEntry, comment: 'Story so far', content: r.story, preventRecursion: true };
         budgetReport = r.report;
     }
     const entries = [...pinned.map((p) => structuredClone(p)), ...built, ...(timelineEntry ? [timelineEntry] : [])];
