@@ -99,7 +99,7 @@ export function assemble(messages, at, probe, book, card, s) {
     return { wi, history, windowStart: history[0]?.id ?? at, historyTokens: used };
 }
 
-async function chatCall(url, model, system, messages, maxTokens) {
+export async function chatCall(url, model, system, messages, maxTokens) {
     for (let attempt = 0; attempt < 4; attempt++) {
         try {
             const r = await fetch(`${url}/chat/completions`, {
@@ -135,9 +135,9 @@ export async function askProbe(a, card, s, charName) {
     return chatCall(s.url, s.model, system, toApiMessages(a.history, charName), 500);
 }
 
-const hasNeedle = (text, needles) => needles.some((n) => text.toLowerCase().includes(n.toLowerCase()));
+export const hasNeedle = (text, needles) => needles.some((n) => text.toLowerCase().includes(n.toLowerCase()));
 
-async function judge(s, fact, probe, reply) {
+export async function judge(s, fact, probe, reply) {
     const r = await chatCall(s.url, s.model, 'You grade whether a roleplay reply recalls a specific earlier story fact. Answer with exactly YES or NO.', [
         { role: 'user', content: `The earlier story fact: ${fact}\n\nThe question asked: ${probe}\n\nThe reply:\n${reply}\n\nDoes the reply state the correct detail from the fact (not a vague or different answer)? YES or NO.` },
     ], 300);
